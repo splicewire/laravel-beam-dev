@@ -231,6 +231,10 @@ class ScratchDatabases
      * same time each hold their own scratch database, and dropping one that another process is
      * mid-run on takes down that run with errors that look exactly like real test failures. A
      * non-zero count here is a refusal, not a warning.
+     *
+     * On PostgreSQL only client backends count. The server lists its own background workers in
+     * pg_stat_activity too, and an autovacuum worker on the database it is vacuuming carries that
+     * datname; it is nobody's run, and counting it refused a drop after a green suite (launch 194).
      */
     public function activeConnections(string $name, string $connection): int
     {
@@ -241,7 +245,7 @@ class ScratchDatabases
         $driver = $this->server->driverFor($connection);
 
         [$sql, $bindings] = match ($driver) {
-            'pgsql' => ['select count(*) as total from pg_stat_activity where datname = ? and pid <> pg_backend_pid()', [$name]],
+            'pgsql' => ['select count(*) as total from pg_stat_activity where datname = ? and backend_type = ? and pid <> pg_backend_pid()', [$name, 'client backend']],
             'mysql', 'mariadb' => ['select count(*) as total from information_schema.processlist where db = ? and id <> connection_id()', [$name]],
             default => throw new InvalidArgumentException("Unsupported driver [{$driver}]."),
         };

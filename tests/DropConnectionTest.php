@@ -28,7 +28,7 @@ class DropConnectionTest extends TestCase
             ->onlyMethods(['selectOne', 'select', 'statement'])
             ->getMock();
         $server->expects($this->once())->method('selectOne')
-            ->with('select count(*) as total from pg_stat_activity where datname = ? and pid <> pg_backend_pid()', ['test_external'])
+            ->with('select count(*) as total from pg_stat_activity where datname = ? and backend_type = ? and pid <> pg_backend_pid()', ['test_external', 'client backend'])
             ->willReturn((object) ['total' => 0]);
         // Twice: once as the sqlite miss's hint probe, once as the drop's own exact-name check.
         $server->expects($this->exactly(2))->method('select')
