@@ -92,7 +92,7 @@ Created test_9f2ab41c on connection pgsql.
 Provisioned: extensions.sql
 
 Run your suite against it:
-  TEST_DB_DATABASE=test_9f2ab41c DB_DATABASE=test_9f2ab41c php artisan test
+  TEST_DB_DATABASE=test_9f2ab41c DB_DATABASE=test_9f2ab41c DB_CONNECTION=pgsql php artisan test
 
 Reap it when the run is done:
   php artisan splicewire:beam:dev:drop-db test_9f2ab41c
@@ -319,7 +319,7 @@ Read from this project's test harness: TEST_DB_DATABASE (in tests/TenantTestCase
 Add to config('beam.dev.env') to declare rather than rediscover.
 
 Run your suite against it:
-  DB_DATABASE=test_ab12cd34 TEST_DB_DATABASE=test_ab12cd34 php artisan test
+  DB_CONNECTION=pgsql DB_DATABASE=test_ab12cd34 TEST_DB_DATABASE=test_ab12cd34 php artisan test
 ```
 
 A variable your suite ignores costs nothing. A variable your suite reads and nobody set is the whole

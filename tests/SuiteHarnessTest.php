@@ -3,6 +3,9 @@
 namespace Splicewire\Beam\Dev\Tests;
 
 use Illuminate\Support\Facades\Artisan;
+use Mockery;
+use Splicewire\Beam\Dev\Databases\ScratchDatabases;
+use Splicewire\Beam\Dev\Databases\ServerConnection;
 use Splicewire\Beam\Dev\Databases\SuiteHarness;
 
 /**
@@ -76,6 +79,77 @@ class SuiteHarnessTest extends TestCase
     }
 
     /**
+     * The package host defaults to SQLite, but a harness-selected server connection must be explicit
+     * in the shell recipe alongside the scratch database name. Otherwise Laravel boots on SQLite
+     * while the printed DB_DATABASE points at a database on PostgreSQL.
+     */
+    public function test_the_recipe_selects_the_connection_that_owns_the_scratch_database(): void
+    {
+        config()->set('database.connections.pgsql', [
+            'driver' => 'pgsql',
+            'host' => 'fixture.invalid',
+            'database' => 'app',
+        ]);
+
+        $server = Mockery::mock(ServerConnection::class);
+        $server->shouldReceive('driverFor')->with('pgsql')->andReturn('pgsql');
+        $server->shouldReceive('databaseFor')->with('pgsql')->andReturn('app');
+        $this->app->instance(ServerConnection::class, $server);
+
+        $databases = Mockery::mock(ScratchDatabases::class);
+        $databases->shouldReceive('targetValue')->with('test_pgsql', 'pgsql')->twice()->andReturn('test_pgsql');
+        $databases->shouldReceive('create')->with('test_pgsql', 'pgsql')->once()->andReturn(true);
+        $databases->shouldReceive('assertReachable')->with('test_pgsql', 'pgsql')->once();
+        $this->app->instance(ScratchDatabases::class, $databases);
+
+        $this->assertSame(0, Artisan::call('splicewire:beam:dev:isolated-test-db', [
+            '--slug' => 'pgsql',
+            '--connection' => 'pgsql',
+            '--no-init' => true,
+        ]));
+
+        $output = Artisan::output();
+
+        $this->assertStringContainsString('DB_CONNECTION=pgsql', $output);
+        $this->assertStringContainsString('DB_DATABASE=test_pgsql', $output);
+    }
+
+    public function test_it_refuses_a_forced_phpunit_connection_pin_before_creating_a_database(): void
+    {
+        $root = $this->scratchDir().'/forced-connection';
+        mkdir($root.'/tests', 0755, true);
+        file_put_contents($root.'/phpunit.xml', '<phpunit><php><env name="DB_CONNECTION" value="tenant" force="true"/></php></phpunit>');
+        file_put_contents($root.'/tests/TenantTestCase.php', "<?php return ['driver' => 'pgsql'];");
+
+        config()->set('beam.dev.harness_paths', [$root]);
+        $this->app->forgetInstance(SuiteHarness::class);
+
+        $server = Mockery::mock(ServerConnection::class);
+        $server->shouldReceive('driverFor')->with('pgsql')->andReturn('pgsql');
+        $server->shouldReceive('databaseFor')->with('pgsql')->andReturn('app');
+        $this->app->instance(ServerConnection::class, $server);
+
+        $databases = Mockery::mock(ScratchDatabases::class);
+        $databases->shouldNotReceive('targetValue');
+        $databases->shouldNotReceive('create');
+        $databases->shouldNotReceive('assertReachable');
+        $this->app->instance(ScratchDatabases::class, $databases);
+
+        $status = Artisan::call('splicewire:beam:dev:isolated-test-db', [
+            '--slug' => 'pgsql',
+            '--connection' => 'pgsql',
+            '--no-init' => true,
+        ]);
+
+        $output = Artisan::output();
+
+        $this->assertSame(1, $status);
+        $this->assertStringContainsString('pins DB_CONNECTION=tenant with force="true"', $output);
+        $this->assertStringNotContainsString('Created', $output);
+        $this->assertStringNotContainsString('DB_CONNECTION=pgsql', $output);
+    }
+
+    /**
      * The refusal. Pointed at a SQLite connection while the harness pins pgsql, the command must stop
      * rather than hand back an env line that would isolate nothing — this repo's own default
      * connection under a package testbench is exactly that shape.
@@ -89,6 +163,7 @@ class SuiteHarnessTest extends TestCase
         $this->assertStringContainsString('pgsql', $output);
         $this->assertStringContainsString('tests/TenantTestCase.php', $output);
         $this->assertStringNotContainsString('Created', $output);
+        $this->assertStringNotContainsString('DB_CONNECTION=', $output);
     }
 
     public function test_the_refusal_is_escapable_when_the_sqlite_suite_really_is_the_target(): void

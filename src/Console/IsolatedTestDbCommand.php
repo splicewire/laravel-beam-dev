@@ -98,7 +98,18 @@ class IsolatedTestDbCommand extends Command
             return self::SUCCESS;
         }
 
-        $vars = $harness->targetEnvVars(array_map('strval', (array) $this->option('var')));
+        // DB_CONNECTION selects the configured connection; it does not carry the scratch database name.
+        // Refuse before provisioning if PHPUnit will force a different selector over the shell value.
+        if ($reason = $harness->refusePinnedEnv(['DB_CONNECTION'], $connection)) {
+            $this->components->error($reason);
+
+            return self::FAILURE;
+        }
+
+        $vars = array_values(array_diff(
+            $harness->targetEnvVars(array_map('strval', (array) $this->option('var'))),
+            ['DB_CONNECTION'],
+        ));
 
         if ($reason = $harness->refusePinnedEnv($vars, $databases->targetValue($name, $connection))) {
             $this->components->error($reason);
@@ -299,7 +310,7 @@ class IsolatedTestDbCommand extends Command
     }
 
     /**
-     * Emit every env var that must point at the scratch database — not just the obvious one.
+     * Emit the selected connection and every env var that must point at the scratch database.
      *
      * This is the step that is easy to get half-right by hand and is the reason isolation "doesn't
      * work" when someone tries it. A project often reads its test database from one variable while
@@ -312,9 +323,10 @@ class IsolatedTestDbCommand extends Command
      * config-only list emitted `DB_DATABASE` and the suite ignored it completely. Setting a variable
      * the suite happens to ignore costs nothing; failing to set one it reads is the entire defect.
      *
-     * $value is what the variable must be SET to and $name is what the database is CALLED — the same
-     * string on a server engine, a path and a name on SQLite. Emitting the name where the value
-     * belongs is how an isolated run silently lands back on a database that does not exist.
+     * $connection selects the Laravel connection, while $value is what each database-name variable
+     * must be SET to and $name is what the database is CALLED — the same string on a server engine,
+     * a path and a name on SQLite. Emitting the name where the value belongs is how an isolated run
+     * silently lands back on a database that does not exist.
      */
     private function emitEnv(
         SuiteHarness $harness,
@@ -324,7 +336,10 @@ class IsolatedTestDbCommand extends Command
         string $connection,
         ?string $replacing,
     ): void {
-        $assignments = implode(' ', array_map(static fn ($var) => "{$var}={$value}", $vars));
+        $assignments = implode(' ', array_merge(
+            ["DB_CONNECTION={$connection}"],
+            array_map(static fn ($var) => "{$var}={$value}", $vars),
+        ));
 
         $this->newLine();
         $this->reportEnvProvenance($harness);
@@ -346,7 +361,7 @@ class IsolatedTestDbCommand extends Command
         $this->line('  beam-ux scratch path: <info>'.rtrim(sys_get_temp_dir(), '/').'/'.$name.'-storage</info> (delete it when you reap the database)');
         $this->line('  <error>Do not export BEAM_SCRATCH_STORAGE_ROOT into the suite environment.</error> Scope it to the separate seed/import process only.');
 
-        $this->reportOverriddenPins($harness, $vars);
+        $this->reportOverriddenPins($harness, [...$vars, 'DB_CONNECTION']);
         $this->explainParallelDerivation($name);
         $this->warnAboutMemoryLimit();
 
