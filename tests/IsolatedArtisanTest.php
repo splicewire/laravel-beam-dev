@@ -4,9 +4,15 @@ namespace Splicewire\Beam\Dev\Tests;
 
 use Illuminate\Console\Command;
 use Illuminate\Contracts\Console\Kernel;
+use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use RuntimeException;
+use Spatie\Permission\Models\Permission;
+use Spatie\Permission\Models\Role;
+use Spatie\Permission\PermissionRegistrar;
 use Splicewire\Beam\Dev\Databases\ScratchDatabases;
 use Splicewire\Beam\Dev\Databases\ServerConnection;
 use Symfony\Component\Console\Input\ArgvInput;
@@ -298,6 +304,79 @@ class IsolatedArtisanTest extends TestCase
         }
     }
 
+    public function test_a_permission_cache_resolved_at_boot_follows_the_scratch_database_not_the_host_default(): void
+    {
+        // herd-frame-convergence 05's PostgreSQL rehearsal: the host booted on another connection with no cache table,
+        // and a scratch migration clears spatie's permission cache, whose registrar was resolved at boot.
+        $host = $this->scratchDir().'/host.sqlite';
+        touch($host);
+        config()->set('database.connections.host', ['driver' => 'sqlite', 'database' => $host, 'prefix' => '']);
+        DB::setDefaultConnection('host');
+        $this->assertSame('host', $this->bootRegistrar()->getCacheStore()->getConnection()->getName());
+
+        [$status, $output, $probe] = $this->cacheProbe();
+
+        $this->assertSame(0, $status, $output);
+        $this->assertStringContainsString('/test_', $probe['registrar_database']);
+        $this->assertSame($probe['registrar_database'], $probe['store_database']);
+        $this->assertSame(1, $probe['scratch_rows']);
+        $this->assertFalse(Schema::connection('host')->hasTable('cache'));
+        $this->assertSame('host', DB::getDefaultConnection());
+        $this->assertSame($host, $this->app->make(PermissionRegistrar::class)->getCacheStore()->getConnection()->getDatabaseName());
+        $this->assertSame([], glob($this->scratchDir().'/test_*.sqlite'));
+    }
+
+    public function test_a_host_whose_default_is_the_isolated_connection_keeps_cache_writes_off_its_own_database(): void
+    {
+        // The pgsql-default shape: the isolated alias IS the boot default, so the boot-resolved store holds the host's
+        // own connection for that alias. Writes during the run reach the scratch database, and after teardown the
+        // store is back on the host's database rather than holding the reaped scratch one.
+        $primary = config('database.connections.scratch.database');
+        touch($primary);
+        Schema::connection('scratch')->create('cache', function (Blueprint $table): void {
+            $table->string('key')->primary();
+            $table->mediumText('value');
+            $table->integer('expiration');
+        });
+        $this->assertSame($primary, $this->bootRegistrar()->getCacheStore()->getConnection()->getDatabaseName());
+
+        [$status, $output, $probe] = $this->cacheProbe();
+
+        $this->assertSame(0, $status, $output);
+        $this->assertSame(1, $probe['scratch_rows']);
+        $this->assertSame(0, DB::connection('scratch')->table('cache')->count());
+        $registrar = $this->app->make(PermissionRegistrar::class);
+        $registrar->getCacheRepository()->put('beam-dev-fixture.after', 'host-write', 60);
+        $this->assertSame(1, DB::connection('scratch')->table('cache')->count());
+        $this->assertSame([], glob($this->scratchDir().'/test_*.sqlite'));
+    }
+
+    private function bootRegistrar(): PermissionRegistrar
+    {
+        config()->set('cache.default', 'database');
+        config()->set('cache.prefix', '');
+        config()->set('cache.stores.database', ['driver' => 'database', 'table' => 'cache', 'connection' => null, 'lock_connection' => null]);
+        config()->set('permission.models', ['permission' => Permission::class, 'role' => Role::class]);
+        config()->set('permission.cache', ['expiration_time' => 60, 'key' => 'beam-dev-fixture.permission.cache', 'store' => 'default']);
+        $this->app->singleton(PermissionRegistrar::class);
+
+        return $this->app->make(PermissionRegistrar::class);
+    }
+
+    /** @return array{int, string, array<string, mixed>} */
+    private function cacheProbe(): array
+    {
+        $this->app->make(Kernel::class)->registerCommand(new IsolatedArtisanCacheProbe);
+        $this->app['migrator']->path(__DIR__.'/fixtures/isolated-artisan/cache-migrations');
+        $status = Artisan::call('splicewire:beam:dev:isolated-artisan', [
+            '--connection' => 'scratch', 'artisan' => 'beam-dev-fixture:cache',
+        ]);
+        $output = Artisan::output();
+        preg_match('/CACHE_PROBE:(.+)/', $output, $match);
+
+        return [$status, $output, isset($match[1]) ? json_decode($match[1], true, flags: JSON_THROW_ON_ERROR) : []];
+    }
+
     /** @return array{int, string} */
     private function outcome(string $mode, array $options = []): array
     {
@@ -371,5 +450,23 @@ class IsolatedArtisanOutcome extends Command
         pcntl_signal_dispatch();
 
         throw new RuntimeException('fixture signal handler did not interrupt the command');
+    }
+}
+
+class IsolatedArtisanCacheProbe extends Command
+{
+    protected $signature = 'beam-dev-fixture:cache';
+
+    public function handle(): int
+    {
+        $registrar = app(PermissionRegistrar::class);
+        $registrar->getCacheRepository()->put('beam-dev-fixture.probe', 'scratch-write', 60);
+        $this->line('CACHE_PROBE:'.json_encode([
+            'registrar_database' => $registrar->getCacheStore()->getConnection()->getDatabaseName(),
+            'store_database' => Cache::store('database')->getStore()->getConnection()->getDatabaseName(),
+            'scratch_rows' => DB::table('cache')->count(),
+        ], JSON_THROW_ON_ERROR));
+
+        return 0;
     }
 }

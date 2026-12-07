@@ -4,6 +4,7 @@ namespace Splicewire\Beam\Dev\Console;
 
 use Illuminate\Console\Command;
 use Illuminate\Database\DatabaseManager;
+use Illuminate\Support\Facades\Facade;
 use RuntimeException;
 use Splicewire\Beam\Dev\Databases\DropGuard;
 use Splicewire\Beam\Dev\Databases\IsolationGuard;
@@ -115,6 +116,7 @@ class IsolatedArtisanCommand extends Command
                 'database' => $databases->targetValue($name, $connection),
             ]));
             $db->setDefaultConnection($connection);
+            $this->rebindCacheStores();
 
             if ($this->call('migrate', ['--database' => $connection, '--force' => true, '--no-interaction' => true]) !== 0) {
                 throw new RuntimeException('Scratch migrations failed; requested command was not run.');
@@ -186,6 +188,31 @@ class IsolatedArtisanCommand extends Command
     }
 
     /**
+     * Point the cache stores resolved before the retarget at the default connection as it now stands.
+     *
+     * A store built at boot keeps the connection the host booted on, so once the default moves to the scratch database
+     * a migration that clears a cache (spatie's forgetCachedPermissions) still writes to the host's database. Laravel's
+     * cache manager is told to forget its stores, and spatie's PermissionRegistrar, which builds its store when it is
+     * constructed, rebuilds it. Runs after the retarget and again after the restore.
+     */
+    private function rebindCacheStores(): void
+    {
+        $app = $this->laravel;
+
+        if ($app->resolved('cache')) {
+            $app->make('cache')->forgetDriver(array_keys((array) config('cache.stores', [])));
+            $app->forgetInstance('cache.store');
+            Facade::clearResolvedInstance('cache.store');
+        }
+
+        $registrar = 'Spatie\\Permission\\PermissionRegistrar';
+
+        if (class_exists($registrar) && $app->resolved($registrar)) {
+            $app->make($registrar)->initializeCache();
+        }
+    }
+
+    /**
      * Purge selected/default and derived read/write handles; restore configuration even if purge fails.
      *
      * @param  array<string, mixed>  $connections
@@ -217,6 +244,7 @@ class IsolatedArtisanCommand extends Command
 
             config()->set('database.connections', $current);
             $db->setDefaultConnection($default);
+            $this->rebindCacheStores();
         }
     }
 

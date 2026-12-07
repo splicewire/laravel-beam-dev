@@ -30,7 +30,8 @@
     "require-dev": {
         "laravel/pint": "^1.0",
         "orchestra/testbench": "^9.0|^10.0|^11.0",
-        "phpunit/phpunit": "^11.0|^12.0"
+        "phpunit/phpunit": "^11.0|^12.0",
+        "spatie/laravel-permission": "^6.25"
     },
     "autoload": {
         "files": ["bootstrap/allocator-memory.php"],
