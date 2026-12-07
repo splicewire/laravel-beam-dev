@@ -8,6 +8,7 @@ use Splicewire\Beam\Dev\Console\DropDbCommand;
 use Splicewire\Beam\Dev\Console\IsolatedArtisanCommand;
 use Splicewire\Beam\Dev\Console\IsolatedTestDbCommand;
 use Splicewire\Beam\Dev\Console\LoadCommand;
+use Splicewire\Beam\Dev\Console\SpaceTenantCommand;
 use Splicewire\Beam\Dev\Console\WalkDatabaseCommand;
 use Splicewire\Beam\Dev\Console\WireNamesCommand;
 use Splicewire\Beam\Dev\Console\WitnessRunCommand;
@@ -78,6 +79,7 @@ class BeamDevServiceProvider extends PackageServiceProvider
                 WireNamesCommand::class,
                 WitnessRunCommand::class,
                 LoadCommand::class,
+                SpaceTenantCommand::class,
             ]);
         }
     }

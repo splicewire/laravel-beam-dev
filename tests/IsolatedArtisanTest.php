@@ -37,6 +37,7 @@ class IsolatedArtisanTest extends TestCase
         $this->assertTrue($probe['flag']);
         $this->assertSame('migration-ready', $probe['row']);
         $this->assertSame('scratch', $probe['connection']);
+        $this->assertTrue($probe['isolated_artisan']);
         $this->assertNotSame($original['database'], $probe['database']);
         $this->assertFileDoesNotExist($probe['database']);
         $this->assertSame($original, config('database.connections.scratch'));
@@ -324,6 +325,7 @@ class IsolatedArtisanProbe extends Command
             'row' => DB::table('runner_probe')->value('state'),
             'connection' => DB::getDefaultConnection(),
             'database' => DB::connection()->getDatabaseName(),
+            'isolated_artisan' => (bool) config('beam.dev.isolated_artisan', false),
         ], JSON_THROW_ON_ERROR));
 
         return 0;

@@ -15,6 +15,14 @@ return [
     */
     'prefix' => env('BEAM_DEV_DB_PREFIX', 'test_'),
 
+    /* Host-owned hook invoked after a development space's DB migrations. */
+    'space' => [
+        'tenant_provision_command' => null,
+    ],
+
+    // Internal, in-process guard set only while isolated:artisan runs its child command.
+    'isolated_artisan' => false,
+
     /*
     |--------------------------------------------------------------------------
     | Env vars that must point at the scratch database

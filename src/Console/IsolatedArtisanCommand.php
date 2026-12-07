@@ -122,7 +122,20 @@ class IsolatedArtisanCommand extends Command
 
             $input = new ArgvInput(['artisan', $target->getName(), ...array_map(strval(...), (array) $this->argument('arguments'))]);
             $input->setInteractive($this->input->isInteractive());
-            $status = $target->run($input, $this->output);
+            $config = $this->laravel['config'];
+            $hadIsolatedMarker = $config->has('beam.dev.isolated_artisan');
+            $previousIsolatedMarker = $config->get('beam.dev.isolated_artisan');
+            $config->set('beam.dev.isolated_artisan', true);
+
+            try {
+                $status = $target->run($input, $this->output);
+            } finally {
+                if ($hadIsolatedMarker) {
+                    $config->set('beam.dev.isolated_artisan', $previousIsolatedMarker);
+                } else {
+                    $config->offsetUnset('beam.dev.isolated_artisan');
+                }
+            }
         } catch (Throwable $e) {
             $this->components->error($e->getMessage());
             $status = $interrupted ?? self::FAILURE;
